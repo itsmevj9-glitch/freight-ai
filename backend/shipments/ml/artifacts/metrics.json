@@ -1,0 +1,73 @@
+{
+  "best_model": "Gradient Boosting",
+  "models": {
+    "Logistic Regression": {
+      "cv_f1": 0.714,
+      "accuracy": 0.8133,
+      "precision": 0.5973,
+      "recall": 0.8516,
+      "f1": 0.7021,
+      "roc_auc": 0.917,
+      "confusion_matrix": [
+        [
+          356,
+          89
+        ],
+        [
+          23,
+          132
+        ]
+      ]
+    },
+    "Random Forest": {
+      "cv_f1": 0.7182,
+      "accuracy": 0.815,
+      "precision": 0.6134,
+      "recall": 0.7677,
+      "f1": 0.6819,
+      "roc_auc": 0.9119,
+      "confusion_matrix": [
+        [
+          370,
+          75
+        ],
+        [
+          36,
+          119
+        ]
+      ]
+    },
+    "Gradient Boosting": {
+      "cv_f1": 0.7227,
+      "accuracy": 0.87,
+      "precision": 0.7895,
+      "recall": 0.6774,
+      "f1": 0.7292,
+      "roc_auc": 0.9274,
+      "confusion_matrix": [
+        [
+          417,
+          28
+        ],
+        [
+          50,
+          105
+        ]
+      ]
+    }
+  },
+  "feature_importance": {
+    "delay_so_far_hours": 0.4225,
+    "stage": 0.0738,
+    "required_speed_kmh": 0.0467,
+    "monsoon": 0.0279,
+    "cargo_type": 0.0118,
+    "distance_km": 0.0104,
+    "booking_weekday": 0.0093,
+    "booking_month": 0.0058,
+    "planned_transit_hours": -0.0039,
+    "weight_kg": -0.0059
+  },
+  "train_rows": 2400,
+  "test_rows": 600
+}
