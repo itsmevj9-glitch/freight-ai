@@ -1,0 +1,16 @@
+/* Phase 3: admin booking requests */
+.btn-danger { background: #b91c1c; color: #fff; }
+.btn-danger:hover { background: #991b1b; }
+.btn-danger:disabled { opacity: .5; cursor: not-allowed; }
+.admin-split { display: grid; grid-template-columns: minmax(280px, 380px) minmax(0, 1fr); gap: 20px; align-items: start; }
+@media (max-width: 900px) { .admin-split { grid-template-columns: 1fr; } }
+.request-list { padding: 8px; max-height: 75vh; overflow: auto; }
+.request-row { all: unset; box-sizing: border-box; width: 100%; display: flex; justify-content: space-between; gap: 10px; align-items: center; padding: 12px; border-radius: 10px; cursor: pointer; border: 1.5px solid transparent; }
+.request-row:hover { background: #f1f5f9; }
+.request-row.on { background: #eff6ff; border-color: var(--primary); }
+.request-row:focus-visible { outline: 3px solid #38bdf8; outline-offset: -3px; }
+.req-meta { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
+.detail-panel h4 { margin: 18px 0 6px; }
+.detail-panel .banner ul { margin: 6px 0 6px 18px; }
+.search { padding: 10px 14px; border: 1.5px solid var(--border); border-radius: var(--radius); font: inherit; }
+.badge-count.inline { position: static; display: inline-flex; margin-left: 6px; }

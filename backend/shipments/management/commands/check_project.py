@@ -101,19 +101,83 @@ class Command(BaseCommand):
             ),
         )
 
-        stuck = Milestone.objects.filter(name="booked", actual_at__isnull=True)
+        # Only older shipments (blank code) have a single 'Booked' step that must be done at creation.
+        # Newer shipments have several legitimate pending steps in the booked phase.
+        stuck = Milestone.objects.filter(name="booked", code="", actual_at__isnull=True)
         if stuck.exists():
             self.row(
                 "fail",
-                f"{stuck.count()} 'Booked' milestone(s) are not completed, so they show as overdue",
+                f"{stuck.count()} old-style 'Booked' milestone(s) are not completed, so they show as overdue",
             )
             if fix:
                 for m in stuck.select_related("shipment"):
                     m.actual_at = m.shipment.created_at
                     m.save(update_fields=["actual_at"])
-                self.row("ok", "'Booked' milestones marked complete")
+                self.row("ok", "Old-style 'Booked' milestones marked complete")
         else:
-            self.row("ok", "No 'Booked' milestone is stuck as overdue")
+            self.row("ok", "No old-style 'Booked' milestone is stuck as overdue")
+
+        order = ["booked", "dispatched", "in_transit", "delivered"]
+        skipped, wrong_status = [], []
+        for s in Shipment.objects.prefetch_related("milestones"):
+            ms = list(s.milestones.all())
+            gap = False
+            for m in ms:
+                if m.actual_at and gap:
+                    skipped.append(s.shipment_id)
+                    break
+                if not m.actual_at:
+                    gap = True
+            done = [order.index(m.name) for m in ms if m.actual_at]
+            expected = order[max(done)] if done else "booked"
+            if s.status != expected:
+                wrong_status.append((s, expected))
+        self.row(
+            "ok" if not skipped else "warn",
+            (
+                "Every shipment completed its steps in order"
+                if not skipped
+                else f"Steps completed out of order on: {', '.join(skipped[:5])}"
+            ),
+        )
+        if wrong_status:
+            self.row(
+                "fail",
+                f"{len(wrong_status)} shipment status(es) do not match their completed milestones",
+            )
+            if fix:
+                for s, expected in wrong_status:
+                    s.status = expected
+                    s.save(update_fields=["status"])
+                self.row("ok", "Shipment statuses corrected")
+        else:
+            self.row("ok", "Every shipment status matches its milestones")
+
+        # Shipments delivered before arrival times were recorded: take it from the Delivered milestone.
+        no_arrival = [
+            s
+            for s in Shipment.objects.filter(
+                status="delivered", actual_arrival__isnull=True
+            ).prefetch_related("milestones")
+            if any(m.name == "delivered" and m.actual_at for m in s.milestones.all())
+        ]
+        if no_arrival:
+            self.row(
+                "fail",
+                f"{len(no_arrival)} delivered shipment(s) have no recorded arrival time",
+            )
+            if fix:
+                for s in no_arrival:
+                    done = [
+                        m
+                        for m in s.milestones.all()
+                        if m.name == "delivered" and m.actual_at
+                    ]
+                    s.actual_arrival = max(m.actual_at for m in done)
+                    s.save(update_fields=["actual_arrival"])
+                self.row("ok", "Arrival times filled in from the Delivered milestone")
+        else:
+            self.row("ok", "Every delivered shipment has an arrival time")
 
         wrong = Shipment.objects.filter(status="delivered").exclude(
             milestones__name="delivered", milestones__actual_at__isnull=False

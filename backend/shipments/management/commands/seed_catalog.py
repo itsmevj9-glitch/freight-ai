@@ -109,6 +109,7 @@ class Command(BaseCommand):
                     route, _ = RouteOption.objects.update_or_create(
                         name=f"{a} to {b} {s['label']} Freight",
                         defaults=dict(service_type=key, origin=a, destination=b, via=', '.join(stops),
+                                      transfer_stops=(stops[-1] if key == 'standard' and len(stops) >= 2 else ''),
                                       distance_km=dist, transit_hours=hours, avg_delay_hours=delay,
                                       rate_per_tonne=round(dist * s['tkm'], 2), fixed_charge=s['fixed'],
                                       weekly_capacity_tonnes=s['cap'], max_weight_tonnes=60,

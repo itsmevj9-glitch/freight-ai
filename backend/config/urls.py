@@ -10,12 +10,14 @@ from shipments.booking_views import (
     RouteNetworkView,
     RouteSearchView,
 )
+from shipments.messaging_views import AnnouncementView, ConversationViewSet
 from shipments.views import DashboardView, NotificationViewSet, ShipmentViewSet
 
 router = DefaultRouter()
 router.register("shipments", ShipmentViewSet, basename="shipment")
 router.register("notifications", NotificationViewSet, basename="notification")
 router.register("bookings", BookingRequestViewSet, basename="booking")
+router.register("conversations", ConversationViewSet, basename="conversation")
 router.register("cargo-categories", CargoCategoryViewSet, basename="cargo-category")
 
 urlpatterns = [
@@ -25,6 +27,7 @@ urlpatterns = [
     path("api/token/refresh/", TokenRefreshView.as_view()),
     path("api/me/", MeView.as_view()),
     path("api/dashboard/", DashboardView.as_view()),
+    path("api/announcements/", AnnouncementView.as_view()),
     path("api/routes/search/", RouteSearchView.as_view()),
     path("api/routes/network/", RouteNetworkView.as_view()),
     path("api/", include(router.urls)),

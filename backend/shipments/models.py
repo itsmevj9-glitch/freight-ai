@@ -54,6 +54,9 @@ class Shipment(models.Model):
     estimated_cost = models.DecimalField(max_digits=12, decimal_places=2, default=0)
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default="booked")
     created_at = models.DateTimeField(auto_now_add=True)
+    # Confirmed operational information (set by administrators), kept apart from ML predictions
+    estimated_arrival = models.DateTimeField(null=True, blank=True)
+    actual_arrival = models.DateTimeField(null=True, blank=True)
 
     def save(self, *args, **kwargs):
         super().save(*args, **kwargs)
@@ -67,19 +70,52 @@ class Shipment(models.Model):
             m.is_overdue for m in self.milestones.all()
         )
 
+    @property
+    def scheduled_arrival(self):
+        """The original plan: when the final 'Delivered' milestone was first expected."""
+        ms = list(self.milestones.all())
+        return ms[-1].expected_at if ms else None
+
+    @property
+    def latest_estimate(self):
+        """Latest confirmed arrival estimate: an administrator's revision, otherwise the plan."""
+        return self.estimated_arrival or self.scheduled_arrival
+
+    @property
+    def actual_delay_hours(self):
+        if self.actual_arrival and self.scheduled_arrival:
+            return round(
+                (self.actual_arrival - self.scheduled_arrival).total_seconds() / 3600, 1
+            )
+        return None
+
     def __str__(self):
         return self.shipment_id or f"Shipment {self.pk}"
 
 
 class Milestone(models.Model):
+    """One step of a shipment's journey.
+
+    `name` is the coarse lifecycle phase (booked / dispatched / in_transit / delivered) and drives
+    Shipment.status. `code` and `title` describe the detailed freight event. Older shipments have
+    blank code and title and keep working: the title falls back to the phase name.
+    """
+
     NAME_CHOICES = Shipment.STATUS_CHOICES
 
     shipment = models.ForeignKey(
         Shipment, on_delete=models.CASCADE, related_name="milestones"
     )
     name = models.CharField(max_length=20, choices=NAME_CHOICES)
+    code = models.CharField(max_length=40, blank=True, default="")
+    title = models.CharField(max_length=120, blank=True, default="")
     sequence = models.PositiveSmallIntegerField()
-    expected_at = models.DateTimeField()
+    location = models.CharField(max_length=120, blank=True, default="")
+    expected_at = models.DateTimeField()  # the original plan, never rewritten
+    revised_expected_at = models.DateTimeField(
+        null=True, blank=True
+    )  # set when a delay is reported
+    started_at = models.DateTimeField(null=True, blank=True)
     actual_at = models.DateTimeField(null=True, blank=True)
     updated_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL
@@ -90,14 +126,31 @@ class Milestone(models.Model):
         ordering = ["sequence"]
 
     @property
+    def display_title(self):
+        return self.title or self.get_name_display()
+
+    @property
+    def effective_expected(self):
+        return self.revised_expected_at or self.expected_at
+
+    @property
     def delay_hours(self):
+        """Actual minus the ORIGINAL plan. Positive means late."""
         if self.actual_at:
             return round((self.actual_at - self.expected_at).total_seconds() / 3600, 1)
         return None
 
     @property
     def is_overdue(self):
-        return self.actual_at is None and self.expected_at < timezone.now()
+        return self.actual_at is None and self.effective_expected < timezone.now()
+
+    @property
+    def state(self):
+        if self.actual_at:
+            return "completed"
+        if self.is_overdue:
+            return "delayed"
+        return "in_progress" if self.started_at else "upcoming"
 
 
 class Notification(models.Model):
@@ -110,6 +163,9 @@ class Notification(models.Model):
     # NEW: link to a booking, a category for the event, and a key that stops duplicates
     booking = models.ForeignKey(
         "BookingRequest", null=True, blank=True, on_delete=models.CASCADE
+    )
+    conversation = models.ForeignKey(
+        "Conversation", null=True, blank=True, on_delete=models.CASCADE
     )
     kind = models.CharField(max_length=30, blank=True, default="")
     dedupe_key = models.CharField(max_length=120, blank=True, default="", db_index=True)
@@ -131,6 +187,8 @@ class Prediction(models.Model):
     delay_probability = models.FloatField()
     risk_level = models.CharField(max_length=10, choices=RISK_CHOICES)
     lag_hours = models.FloatField(default=0)
+    predicted_delay_hours = models.FloatField(null=True, blank=True)
+    factors = models.JSONField(default=list, blank=True)
     model_name = models.CharField(max_length=50)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -183,6 +241,11 @@ class RouteOption(models.Model):
     via = models.CharField(
         max_length=255, blank=True, help_text="Intermediate stops, comma separated"
     )
+    transfer_stops = models.CharField(
+        max_length=255,
+        blank=True,
+        help_text="Stops (from the list above) where cargo is unloaded or transferred",
+    )
     distance_km = models.FloatField(default=0)
     transit_hours = models.PositiveIntegerField()
     avg_delay_hours = models.FloatField(
@@ -213,6 +276,10 @@ class RouteOption(models.Model):
     @property
     def via_list(self):
         return [v.strip() for v in self.via.split(",") if v.strip()]
+
+    @property
+    def transfer_list(self):
+        return [v.strip() for v in self.transfer_stops.split(",") if v.strip()]
 
     def __str__(self):
         return self.name
@@ -369,3 +436,177 @@ class BookingEvent(models.Model):
 
     class Meta:
         ordering = ["created_at"]
+
+
+# ------------------------------------------------------- tracking records
+class TrackingUpdate(models.Model):
+    """Official operational updates and the audit trail. Only administrators create these;
+    customers can read them but never change them."""
+
+    KIND_CHOICES = [
+        ("started", "Started"),
+        ("completed", "Completed"),
+        ("note", "Progress note"),
+        ("delay", "Delay reported"),
+        ("eta_change", "Arrival estimate changed"),
+        ("resolved", "Issue resolved"),
+    ]
+
+    shipment = models.ForeignKey(
+        Shipment, on_delete=models.CASCADE, related_name="updates"
+    )
+    milestone = models.ForeignKey(
+        Milestone,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="updates",
+    )
+    kind = models.CharField(max_length=12, choices=KIND_CHOICES)
+    message = models.TextField(blank=True)
+    location = models.CharField(max_length=120, blank=True)
+    occurred_at = models.DateTimeField()  # when it really happened
+    delay_hours = models.FloatField(null=True, blank=True)
+    old_eta = models.DateTimeField(null=True, blank=True)
+    new_eta = models.DateTimeField(null=True, blank=True)
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["occurred_at", "id"]
+        indexes = [models.Index(fields=["shipment", "occurred_at"])]
+
+
+class OperationalException(models.Model):
+    """A problem during transport. Kept separate from the booking approval, which never changes."""
+
+    CATEGORY_CHOICES = [
+        ("delay", "Operational delay"),
+        ("weather", "Weather"),
+        ("congestion", "Congestion"),
+        ("equipment", "Equipment or wagon problem"),
+        ("track_maintenance", "Track maintenance"),
+        ("documentation", "Documentation or inspection"),
+        ("other", "Other"),
+    ]
+
+    shipment = models.ForeignKey(
+        Shipment, on_delete=models.CASCADE, related_name="exceptions"
+    )
+    milestone = models.ForeignKey(
+        Milestone, null=True, blank=True, on_delete=models.SET_NULL
+    )
+    category = models.CharField(max_length=20, choices=CATEGORY_CHOICES)
+    description = models.TextField()
+    delay_hours = models.FloatField(null=True, blank=True)
+    is_resolved = models.BooleanField(default=False)
+    resolved_at = models.DateTimeField(null=True, blank=True)
+    resolution_note = models.TextField(blank=True)
+    reported_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="+",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+
+
+# ------------------------------------------------------------- messaging
+class Conversation(models.Model):
+    """A support thread between one customer and the administrators."""
+
+    TOPIC_CHOICES = [
+        ("booking", "A question about my booking"),
+        ("cargo", "Cargo requirements or handling"),
+        ("route_price", "Routes, prices or charges"),
+        ("shipment_progress", "Where is my shipment?"),
+        ("issue", "Report a problem"),
+        ("delay", "A delay or a new arrival time"),
+        ("general", "Something else"),
+    ]
+    STATUS_CHOICES = [("open", "Open"), ("resolved", "Resolved")]
+
+    customer = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="conversations"
+    )
+    subject = models.CharField(max_length=150)
+    topic = models.CharField(max_length=20, choices=TOPIC_CHOICES, default="general")
+    booking = models.ForeignKey(
+        BookingRequest,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="conversations",
+    )
+    shipment = models.ForeignKey(
+        Shipment,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="conversations",
+    )
+    status = models.CharField(max_length=10, choices=STATUS_CHOICES, default="open")
+    resolved_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="+",
+    )
+    resolved_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    last_message_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        ordering = ["-last_message_at"]
+        indexes = [
+            models.Index(fields=["status", "last_message_at"]),
+            models.Index(fields=["customer", "last_message_at"]),
+        ]
+
+    def __str__(self):
+        return f"{self.subject} ({self.customer})"
+
+
+class Message(models.Model):
+    """One chat message. `is_read` means the other side has read it."""
+
+    conversation = models.ForeignKey(
+        Conversation, on_delete=models.CASCADE, related_name="messages"
+    )
+    sender = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL, related_name="+"
+    )
+    sender_role = models.CharField(
+        max_length=10
+    )  # 'customer' or 'admin', fixed at send time
+    body = models.TextField(max_length=2000)
+    is_read = models.BooleanField(default=False)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["created_at", "id"]
+        indexes = [
+            models.Index(fields=["conversation", "id"]),
+            models.Index(fields=["sender_role", "is_read"]),
+        ]
+
+
+class Announcement(models.Model):
+    """A message from the administrators to every customer. Customers see it in their notifications."""
+
+    title = models.CharField(max_length=120)
+    body = models.TextField(max_length=1000)
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL, related_name="+"
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at"]

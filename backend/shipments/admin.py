@@ -6,10 +6,15 @@ from .models import (
     CargoCategory,
     Milestone,
     Notification,
+    OperationalException,
     Prediction,
     RouteDisruption,
     RouteOption,
     Shipment,
+    TrackingUpdate,
+    Announcement,
+    Conversation,
+    Message,
 )
 
 
@@ -82,7 +87,70 @@ class BookingRequestAdmin(admin.ModelAdmin):
     )
 
 
-admin.site.register(Shipment)
+class MilestoneInline(admin.TabularInline):
+    model = Milestone
+    extra = 0
+    fields = (
+        "sequence",
+        "title",
+        "name",
+        "location",
+        "expected_at",
+        "revised_expected_at",
+        "actual_at",
+    )
+    readonly_fields = fields
+    can_delete = False
+
+
+@admin.register(Shipment)
+class ShipmentAdmin(admin.ModelAdmin):
+    list_display = (
+        "shipment_id",
+        "customer",
+        "origin",
+        "destination",
+        "status",
+        "estimated_arrival",
+        "actual_arrival",
+    )
+    list_filter = ("status",)
+    search_fields = ("shipment_id", "customer__username")
+    inlines = [MilestoneInline]
+
+
+@admin.register(TrackingUpdate)
+class TrackingUpdateAdmin(admin.ModelAdmin):
+    list_display = ("shipment", "kind", "occurred_at", "created_by")
+    list_filter = ("kind",)
+
+    # the audit trail is read-only, even for administrators
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+
+admin.site.register(OperationalException)
 admin.site.register(Milestone)
 admin.site.register(Notification)
 admin.site.register(Prediction)
+
+
+class MessageInline(admin.TabularInline):
+    model = Message
+    extra = 0
+    can_delete = False
+    readonly_fields = ("sender", "sender_role", "body", "is_read", "created_at")
+
+
+@admin.register(Conversation)
+class ConversationAdmin(admin.ModelAdmin):
+    list_display = ("subject", "customer", "topic", "status", "last_message_at")
+    list_filter = ("status", "topic")
+    search_fields = ("subject", "customer__username")
+    inlines = [MessageInline]
+
+
+admin.site.register(Announcement)

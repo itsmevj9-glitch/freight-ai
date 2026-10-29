@@ -68,6 +68,11 @@
     "planned_transit_hours": -0.0039,
     "weight_kg": -0.0059
   },
+  "delay_hours_regressor": {
+    "mae_hours": 2.63,
+    "r2": 0.682,
+    "baseline_mae_hours": 4.91
+  },
   "train_rows": 2400,
   "test_rows": 600
 }

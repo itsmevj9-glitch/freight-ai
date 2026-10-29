@@ -25,8 +25,12 @@ export default function Notifications() {
     load();
   };
 
-  // Where each notification leads: the shipment if there is one, otherwise the booking
+  // Where each notification leads: the conversation, else the shipment, else the booking
   const target = (n) => {
+    if (n.conversation)
+      return admin
+        ? `/admin/inbox/${n.conversation}`
+        : `/messages/${n.conversation}`;
     if (n.shipment) return `/shipments/${n.shipment}`;
     if (n.booking)
       return admin

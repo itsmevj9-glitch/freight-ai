@@ -2,18 +2,23 @@ import logging
 
 from django.db.models import Avg, Count
 from django.shortcuts import get_object_or_404
-from django.utils import timezone
 from rest_framework import permissions, viewsets
 from rest_framework.decorators import action
-from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from .ml.predictor import refresh_predictions
-from .models import Milestone, Notification, Shipment
+from .models import Milestone, Notification, OperationalException, Shipment
 from .permissions import IsAdminRole
-from .serializers import NotificationSerializer, ShipmentSerializer
+from .serializers import (
+    ExceptionCreateSerializer,
+    MilestoneActionSerializer,
+    NotificationSerializer,
+    ResolveSerializer,
+    ShipmentSerializer,
+)
 from .services import check_overdue
+from .tracking_services import report_exception, resolve_exception, update_milestone
 
 log = logging.getLogger(__name__)
 
@@ -27,54 +32,92 @@ def safe_refresh(shipments):
         return {}
 
 
-class ShipmentViewSet(viewsets.ModelViewSet):
+class ShipmentViewSet(viewsets.ReadOnlyModelViewSet):
     serializer_class = ShipmentSerializer
     permission_classes = [permissions.IsAuthenticated]
-    # Nobody edits or deletes a shipment through the API. Official records only change
-    # through controlled actions (such as completing a milestone).
-    http_method_names = ["get", "post", "head", "options"]
+    # Shipments are created only when an administrator approves a booking request.
+    # Official records only change through controlled actions (such as completing a milestone).
 
     def get_queryset(self):
         qs = Shipment.objects.prefetch_related(
-            "milestones", "predictions"
-        ).select_related("customer")
+            "milestones__updates__created_by",
+            "predictions",
+            "updates__created_by",
+            "exceptions__reported_by",
+        ).select_related("customer", "booking", "route")
         user = self.request.user
         return qs if user.role == "admin" else qs.filter(customer=user)
 
-    def create(self, request, *args, **kwargs):
-        if request.user.role != "customer":
-            raise PermissionDenied(
-                "Administrators manage shipments. They do not book as customers."
-            )
-        return super().create(request, *args, **kwargs)
+    def get_serializer_context(self):
+        ctx = super().get_serializer_context()
+        ctx["detail"] = self.action in (
+            "retrieve",
+            "update_milestone",
+            "report_exception",
+            "resolve_exception",
+        )
+        return ctx
 
-    def perform_create(self, serializer):
-        # Customer comes from the logged-in user, never from the request body.
-        shipment = serializer.save(customer=self.request.user)
-        safe_refresh([shipment])
+    def _fresh(self, pk):
+        return Response(self.get_serializer(self.get_queryset().get(pk=pk)).data)
+
+    # Only administrators change official tracking records. Customers can only read them.
+    @action(
+        detail=True,
+        methods=["post"],
+        permission_classes=[IsAdminRole],
+        url_path=r"milestones/(?P<milestone_id>\d+)/update",
+    )
+    def update_milestone(self, request, pk=None, milestone_id=None):
+        shipment = self.get_object()
+        milestone = get_object_or_404(Milestone, pk=milestone_id, shipment=shipment)
+        data = MilestoneActionSerializer(data=request.data)
+        data.is_valid(raise_exception=True)
+        return self._fresh(
+            update_milestone(
+                shipment.pk, milestone.pk, request.user, **data.validated_data
+            )
+        )
 
     @action(
         detail=True,
         methods=["post"],
         permission_classes=[IsAdminRole],
-        url_path=r"milestones/(?P<milestone_id>\d+)/complete",
+        url_path="exceptions",
     )
-    def complete_milestone(self, request, pk=None, milestone_id=None):
+    def report_exception(self, request, pk=None):
         shipment = self.get_object()
-        milestone = get_object_or_404(Milestone, pk=milestone_id, shipment=shipment)
-        if milestone.actual_at:
-            raise ValidationError({"detail": "This milestone is already completed."})
-        milestone.actual_at = timezone.now()
-        milestone.updated_by = request.user
-        milestone.save()
-        shipment.status = milestone.name
-        shipment.save(update_fields=["status"])
+        data = ExceptionCreateSerializer(data=request.data)
+        data.is_valid(raise_exception=True)
+        v = data.validated_data
+        return self._fresh(
+            report_exception(
+                shipment.pk,
+                request.user,
+                v["category"],
+                v["description"],
+                delay_hours=v.get("delay_hours"),
+                new_eta=v.get("new_estimated_arrival"),
+                milestone_id=v.get("milestone"),
+            )
+        )
 
-        shipment = self.get_queryset().get(
-            pk=shipment.pk
-        )  # fresh copy, old one has stale milestones
-        safe_refresh([shipment])
-        return Response(ShipmentSerializer(shipment).data)
+    @action(
+        detail=True,
+        methods=["post"],
+        permission_classes=[IsAdminRole],
+        url_path=r"exceptions/(?P<exception_id>\d+)/resolve",
+    )
+    def resolve_exception(self, request, pk=None, exception_id=None):
+        shipment = self.get_object()
+        get_object_or_404(OperationalException, pk=exception_id, shipment=shipment)
+        data = ResolveSerializer(data=request.data)
+        data.is_valid(raise_exception=True)
+        return self._fresh(
+            resolve_exception(
+                shipment.pk, exception_id, request.user, data.validated_data["note"]
+            )
+        )
 
 
 class NotificationViewSet(viewsets.ReadOnlyModelViewSet):
