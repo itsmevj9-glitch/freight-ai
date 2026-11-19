@@ -10,22 +10,26 @@ from django.contrib.auth import get_user_model
 from django.core.management.base import BaseCommand, CommandError
 from django.utils import timezone
 
+from rest_framework.exceptions import ValidationError
+
 from shipments.booking_services import create_shipment_for_booking
+from shipments.payment_services import submit_bank_payment, verify_payment
 from shipments.ml.predictor import refresh_predictions
 from shipments.models import (BookingEvent, BookingRequest, CargoCategory, Notification, RouteOption,
                               Shipment)
 from shipments.tracking_services import report_exception, update_milestone
 
-# (origin, destination, service, cargo slug, tonnes, hours since approval, extra: 'delay' or '')
+# (origin, destination, service, cargo slug, tonnes, hours since approval, extra: 'delay' or '', payment: full / pending / none)
 SCENARIOS = [
-    ('Kochi', 'Chennai', 'express', 'containers', 18, 150, ''),          # long finished: delivered
-    ('Mumbai', 'Pune', 'express', 'machinery', 9, 100, ''),              # delivered
-    ('Kochi', 'Bangalore', 'standard', 'steel-metal', 30, 26, ''),        # on its way
-    ('Chennai', 'Hyderabad', 'standard', 'agri-grains', 22, 40, 'delay'),   # on its way, delayed
-    ('Delhi', 'Kolkata', 'standard', 'coal-minerals', 45, 30, ''),
-    ('Bangalore', 'Hyderabad', 'express', 'perishable', 6, 14, 'delay'),    # perishable, delayed
-    ('Kochi', 'Mumbai', 'standard', 'chemicals', 12, 6, ''),             # being prepared
-    ('Pune', 'Hyderabad', 'standard', 'vehicles', 8, 1, ''),             # just approved
+    ('Kochi', 'Chennai', 'express', 'containers', 18, 150, '', 'full'),             # long finished: delivered, paid
+    ('Mumbai', 'Pune', 'express', 'machinery', 9, 100, '', 'full'),                 # delivered, paid
+    ('Kochi', 'Bangalore', 'standard', 'steel-metal', 30, 26, '', 'full'),          # on its way, paid
+    ('Chennai', 'Hyderabad', 'standard', 'agri-grains', 22, 40, 'delay', 'full'),   # on its way, delayed, paid
+    ('Delhi', 'Kolkata', 'standard', 'coal-minerals', 45, 30, '', 'full'),
+    ('Bangalore', 'Hyderabad', 'express', 'perishable', 6, 14, 'delay', 'full'),
+    ('Kochi', 'Mumbai', 'standard', 'chemicals', 12, 6, '', 'pending'),             # a bank transfer reported, waiting for verification
+    ('Pune', 'Hyderabad', 'standard', 'vehicles', 8, 1, '', 'none'),                # just approved, invoice issued, nothing paid yet
+    ('Chennai', 'Bangalore', 'standard', 'steel-metal', 20, 60, '', 'none'),        # advance overdue, stuck before dispatch until paid
 ]
 NOTES = ['Handled as planned.', 'Checked and cleared.', 'On schedule.', 'Completed without issues.']
 
@@ -53,11 +57,12 @@ class Command(BaseCommand):
         random.seed(7)
         now = timezone.now()
         made = []
-        for origin, dest, service, slug, tonnes, hours_ago, extra in SCENARIOS:
+        for n, (origin, dest, service, slug, tonnes, hours_ago, extra, pay) in enumerate(SCENARIOS, start=1):
             route = RouteOption.objects.get(origin=origin, destination=dest, service_type=service)
             cat = CargoCategory.objects.get(slug=slug)
             approved_at = now - timedelta(hours=hours_ago)
-            dispatch_at = approved_at + timedelta(hours=min(20, max(3, route.transit_hours * 0.25)))
+            fresh = pay in ('pending', 'none') and hours_ago <= 6          # a just-approved shipment has days before dispatch
+            dispatch_at = approved_at + timedelta(hours=72 if fresh else min(20, max(3, route.transit_hours * 0.25)))
             cost = route.quote(tonnes, cat)
             booking = BookingRequest.objects.create(
                 customer=customer, created_by=customer, cargo_category=cat, cargo_description=f'Demo {cat.name.lower()}',
@@ -70,6 +75,12 @@ class Command(BaseCommand):
             BookingEvent.objects.create(booking=booking, action='approved', actor=admin, message='Approved (demo).')
             shipment = create_shipment_for_booking(booking, route, cost, dispatch_at, admin, approved_at=approved_at)
             Shipment.objects.filter(pk=shipment.pk).update(created_at=approved_at)
+            invoice = shipment.invoice
+            if pay in ('full', 'pending'):                     # the customer reports a bank transfer; an administrator verifies it
+                p = submit_bank_payment(invoice.pk, customer, invoice.balance_due, f'DEMOUTR{n:02d}{random.randint(100000, 999999)}',
+                                        timezone.localtime(approved_at).date(), 'Demo payment')
+                if pay == 'full':
+                    verify_payment(p.pk, admin, note='Demo: matched to the bank statement')
 
             # replay the journey up to "now": each step is done around its planned time, sometimes a bit late
             prev = approved_at
@@ -78,7 +89,10 @@ class Command(BaseCommand):
                     break
                 when = min(now - timedelta(minutes=1), max(prev + timedelta(minutes=5),
                            m.expected_at + timedelta(hours=random.uniform(-0.5, 2.5))))
-                update_milestone(shipment.pk, m.pk, admin, 'complete', message=random.choice(NOTES), occurred_at=when)
+                try:
+                    update_milestone(shipment.pk, m.pk, admin, 'complete', message=random.choice(NOTES), occurred_at=when)
+                except ValidationError:                        # unpaid: dispatch clearance is held until the invoice is settled
+                    break
                 prev = when
             shipment.refresh_from_db()
             if extra == 'delay' and shipment.status != 'delivered':

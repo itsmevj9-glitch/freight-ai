@@ -54,7 +54,7 @@ def refresh_predictions(shipments, force=False):
     delay so far moved by an hour or more) or when `force` is set after a confirmed operational
     event. Otherwise the stored prediction is returned, so loading a dashboard never rewrites data."""
     bundle = load_model()
-    active = [s for s in shipments if s.status != 'delivered']
+    active = [s for s in shipments if s.status not in ('delivered', 'cancelled')]
     if bundle is None or not active:
         return {}
     reg = bundle.get('regressor')

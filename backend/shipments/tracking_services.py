@@ -9,6 +9,7 @@ from rest_framework.exceptions import ValidationError
 
 from .booking_services import notify
 from .models import Milestone, OperationalException, Shipment, TrackingUpdate
+from .timefmt import fmt_dt
 
 log = logging.getLogger(__name__)
 
@@ -94,7 +95,7 @@ def build_tracking(shipment, *, via=(), transfer=(), transit_hours=None, categor
                                   created_by=admin, message=f'Booking {booking_ref} approved.' if booking_ref else 'Booking confirmed.')
     TrackingUpdate.objects.create(shipment=shipment, milestone=made[1], kind='completed', occurred_at=now,
                                   created_by=admin, message=(f'Allocated to {service_name}. ' if service_name else '')
-                                  + f'Planned dispatch {dispatch_at:%d %b %Y, %H:%M}.')
+                                  + f'Planned dispatch {fmt_dt(dispatch_at)}.')
     return made
 
 
@@ -116,7 +117,7 @@ def _check_time(shipment, milestone, occurred_at):
             .order_by('-sequence').first())
     floor = (prev.actual_at if prev and prev.actual_at else None) or shipment.created_at
     if occurred_at < floor - timedelta(minutes=1):
-        raise ValidationError({'occurred_at': f'This cannot be earlier than the previous step ({floor:%d %b, %H:%M}).'})
+        raise ValidationError({'occurred_at': f'This cannot be earlier than the previous step ({fmt_dt(floor, year=False)}).'})
 
 
 @transaction.atomic
@@ -125,6 +126,8 @@ def update_milestone(shipment_id, milestone_id, admin, action, message='', locat
     milestone = Milestone.objects.select_for_update().get(pk=milestone_id, shipment=shipment)
     message, location = (message or '').strip(), (location or '').strip()
     occurred_at = occurred_at or timezone.now()
+    if shipment.status == 'cancelled':
+        raise ValidationError({'detail': 'This order was cancelled by the customer. Its tracking is closed.'})
 
     if action == 'note':
         if len(message) < 3:
@@ -141,6 +144,11 @@ def update_milestone(shipment_id, milestone_id, admin, action, message='', locat
     if nxt.pk != milestone.pk:
         raise ValidationError({'detail': f'Finish the earlier step first: {nxt.display_title}.'})
     _check_time(shipment, milestone, occurred_at)
+    if action == 'complete' and milestone.code == 'dispatch_clearance':
+        from .payment_services import dispatch_block_message     # goods do not leave until the bill is settled
+        invoice = getattr(shipment, 'invoice', None)
+        if invoice is not None and not invoice.dispatch_allowed:
+            raise ValidationError({'detail': dispatch_block_message(invoice)})
 
     if action == 'start':
         if milestone.started_at:
@@ -185,8 +193,8 @@ def update_milestone(shipment_id, milestone_id, admin, action, message='', locat
 def report_exception(shipment_id, admin, category, description, delay_hours=None, new_eta=None, milestone_id=None):
     shipment = Shipment.objects.select_for_update().select_related('customer').get(pk=shipment_id)
     description = (description or '').strip()
-    if shipment.status == 'delivered':
-        raise ValidationError({'detail': 'This shipment is already delivered.'})
+    if shipment.status in ('delivered', 'cancelled'):
+        raise ValidationError({'detail': f'This shipment is already {shipment.status}.'})
     if category not in dict(OperationalException.CATEGORY_CHOICES):
         raise ValidationError({'category': 'Choose a category from the list.'})
     if len(description) < 10:
@@ -221,7 +229,7 @@ def report_exception(shipment_id, admin, category, description, delay_hours=None
     notify(shipment.customer, f'{ref} is delayed: {description[:150]}', shipment=shipment,
            kind='shipment_delayed', dedupe_key=f'exception-{exc.pk}-delayed')
     if new and shift:
-        notify(shipment.customer, f'{ref}: estimated arrival is now {new:%d %b %Y, %H:%M}.', shipment=shipment,
+        notify(shipment.customer, f'{ref}: estimated arrival is now {fmt_dt(new)}.', shipment=shipment,
                kind='eta_changed', dedupe_key=f'exception-{exc.pk}-eta')
     transaction.on_commit(lambda: _refresh(shipment.pk))
     return shipment.pk

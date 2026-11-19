@@ -12,6 +12,7 @@ from .messaging_services import (create_conversation, mark_read, post_message, r
                                  set_status, unread_total)
 from .models import Conversation, Message
 from .permissions import IsAdminRole
+from .throttles import MessageThrottle
 
 
 class ConversationViewSet(viewsets.ModelViewSet):
@@ -42,6 +43,12 @@ class ConversationViewSet(viewsets.ModelViewSet):
             if p.get('q'):
                 qs = qs.filter(Q(subject__icontains=p['q']) | Q(customer__username__icontains=p['q']))
         return qs
+
+    def get_throttles(self):
+        # limit writes only: reading and polling must never be throttled
+        if self.action == 'create' or (self.action == 'messages' and self.request.method == 'POST'):
+            return [MessageThrottle()]
+        return super().get_throttles()
 
     def get_serializer_context(self):
         ctx = super().get_serializer_context()

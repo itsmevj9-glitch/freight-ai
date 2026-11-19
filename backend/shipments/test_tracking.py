@@ -5,7 +5,7 @@ from unittest.mock import patch
 from django.contrib.auth import get_user_model
 from django.core.management import call_command
 from django.utils import timezone
-from rest_framework.test import APITestCase
+from .testing import BaseAPITestCase as APITestCase, settle_invoice
 
 from .ml.predictor import MODEL_PATH
 from .models import (BookingRequest, CargoCategory, Milestone, Notification, Prediction, RouteOption,
@@ -24,7 +24,7 @@ class TrackingTests(APITestCase):
         cls.admin = User.objects.create_user('boss', 'b@x.com', 'Pass12345!', role='admin')
         cls.day = (timezone.localdate() + timedelta(days=3)).isoformat()
 
-    def shipment(self, service='express', cat='agri-grains', origin='Kochi', dest='Chennai', handling=()):
+    def shipment(self, service='express', cat='agri-grains', origin='Kochi', dest='Chennai', handling=(), paid=True):
         route = RouteOption.objects.get(origin=origin, destination=dest, service_type=service)
         self.client.force_authenticate(self.c1)
         r = self.client.post('/api/bookings/', dict(
@@ -36,7 +36,10 @@ class TrackingTests(APITestCase):
         with self.captureOnCommitCallbacks(execute=True):          # runs the prediction refresh, as production does
             r = self.client.post(f"/api/bookings/{r.json()['id']}/approve/", {}, format='json')
         self.assertEqual(r.status_code, 200, r.content)
-        return Shipment.objects.get(pk=r.json()['shipment_pk'])
+        s = Shipment.objects.get(pk=r.json()['shipment_pk'])
+        if paid:                                                     # goods do not leave unpaid, so most tests settle the bill first
+            settle_invoice(s.invoice, self.admin)
+        return s
 
     def act(self, s, m, action, user=None, **data):
         self.client.force_authenticate(user or self.admin)
