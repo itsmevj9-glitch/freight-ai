@@ -167,7 +167,7 @@ def create_shipment_for_booking(booking, route, cost, dispatch_at, admin, approv
         cargo_type=booking.cargo_category.ml_cargo_type, weight_kg=booking.total_weight_kg,
         description=booking.cargo_description, planned_transit_hours=route.transit_hours,
         estimated_cost=cost, status='booked')
-    build_tracking(shipment, via=route.via_list, transfer=route.transfer_list, transit_hours=route.transit_hours,
+    build_tracking(shipment, via=route.via_list, transit_hours=route.transit_hours,
                    category_slug=booking.cargo_category.slug, special_handling=booking.special_handling or [],
                    dispatch_at=dispatch_at, approved_at=approved_at, service_name=route.name, admin=admin,
                    booking_ref=booking.reference)

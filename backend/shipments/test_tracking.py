@@ -65,16 +65,28 @@ class TrackingTests(APITestCase):
         standard = self.shipment('standard')
         chem = self.shipment('standard', 'chemicals')
         pickup = self.shipment('express', 'containers', handling=['Port or inland depot pickup needed'])
-        self.assertIn('Arrived at Coimbatore terminal', self.titles(express))
-        self.assertFalse(any('Transshipment' in t for t in self.titles(express)))
-        self.assertIn('Transshipment completed at Salem', self.titles(standard))
+        self.assertIn('Passed through Coimbatore terminal', self.titles(express))
+        self.assertIn('Passed through Salem terminal', self.titles(standard))
         self.assertNotIn('Cargo inspection completed', self.titles(standard))
         self.assertIn('Cargo inspection completed', self.titles(chem))
         self.assertNotIn('Cargo collection scheduled', self.titles(express))
         self.assertIn('Cargo collection scheduled', self.titles(pickup))
-        self.assertEqual(len({len(self.titles(x)) for x in (express, standard, chem, pickup)}), 4)   # all different
+        base = len(self.titles(express))
+        self.assertEqual((len(self.titles(chem)), len(self.titles(pickup))), (base + 1, base + 1))   # one extra step each
         direct = self.shipment('express', 'agri-grains', 'Mumbai', 'Pune')
-        self.assertFalse(any(t.startswith('Arrived at') and 'destination' not in t for t in self.titles(direct)))
+        self.assertFalse(any(t.startswith('Passed through') for t in self.titles(direct)))           # no stops on a direct route
+        self.assertEqual(len(self.titles(direct)), base - 2)
+        for gone in ('Loading started', 'Departed from origin terminal', 'Unloading started', 'Unloading completed',
+                     'Customer collection or final delivery in progress', 'Transshipment completed at Salem'):
+            for ship in (express, standard, chem, pickup, direct):
+                self.assertNotIn(gone, self.titles(ship))                                            # the shortened steps stay gone
+
+    def test_a_typical_journey_is_short(self):
+        s = self.shipment('express')
+        self.assertEqual(len(self.titles(s)), 10)                                                    # 2 automatic + 8 for the administrator
+        self.assertEqual([m.code for m in s.milestones.all()], ['booking_confirmed', 'allocation_completed', 'received_origin', 'loaded',
+                                                                'dispatch_clearance', 'dispatched', 'passed_coimbatore', 'passed_salem',
+                                                                'arrived_destination', 'delivered'])
 
     def test_timeline_is_ordered_and_lands_on_the_planned_time(self):
         s = self.shipment('standard')
@@ -170,10 +182,10 @@ class TrackingTests(APITestCase):
         s.refresh_from_db()
         self.assertEqual(s.status, 'dispatched')
         self.assertEqual(Notification.objects.filter(user=self.c1, kind='shipment_dispatched').count(), 1)
-        self.advance_to(s, 'departed_origin')
+        self.advance_to(s, 'passed_coimbatore')
         s.refresh_from_db()
-        self.assertEqual(s.status, 'in_transit')
-        self.assertGreater(Notification.objects.filter(user=self.c1, kind='milestone_completed').count(), 3)
+        self.assertEqual(s.status, 'in_transit')                                                     # in transit once it passes the first stop
+        self.assertGreaterEqual(Notification.objects.filter(user=self.c1, kind='milestone_completed').count(), 3)
 
     def test_delivery_finishes_the_shipment(self):
         s = self.shipment('express', 'agri-grains', 'Mumbai', 'Pune')

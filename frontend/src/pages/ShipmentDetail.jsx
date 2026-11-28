@@ -126,6 +126,28 @@ function MilestoneForm({ m, onDone }) {
   );
 }
 
+// The next step for an administrator: one click for the usual case, and the full form only when there is something to add.
+function NextStep({ m, onDone }) {
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const quick = async () => {
+    setBusy(true); setError('');
+    try { onDone((await api.post(`shipments/${m.shipmentId}/milestones/${m.id}/update/`, { action: 'complete' })).data); }
+    catch (err) { setError(apiError(err)); setBusy(false); }
+  };
+  if (open) return <MilestoneForm m={m} onDone={onDone} />;
+  return (
+    <div className="next-step">
+      {error && <div className="error-box" role="alert">{error}</div>}
+      <div className="quick-row">
+        <button className="btn btn-primary btn-sm" onClick={quick} disabled={busy}>{busy ? 'Saving...' : 'Mark as done'}</button>
+        <button className="link-btn" onClick={() => setOpen(true)}>Add a message, place or time</button>
+      </div>
+    </div>
+  );
+}
+
 function ReportModal({ shipment, onClose, onDone }) {
   const [category, setCategory] = useState('delay');
   const [description, setDescription] = useState('');
@@ -315,7 +337,7 @@ export default function ShipmentDetail() {
                       <footer>{u.kind_label} · {dt(u.occurred_at)}{u.location ? ` · ${u.location}` : ''}{admin && u.created_by_name ? ` · ${u.created_by_name}` : ''}</footer>
                     </blockquote>
                   ))}
-                  {admin && isNext && !closed && <MilestoneForm m={{ ...m, shipmentId: s.id }} onDone={(d) => saved(d, `${m.title}: update saved.`)} />}
+                  {admin && isNext && !closed && <NextStep m={{ ...m, shipmentId: s.id }} onDone={(d) => saved(d, `${m.title}: done.`)} />}
                 </div>
               </li>
             );

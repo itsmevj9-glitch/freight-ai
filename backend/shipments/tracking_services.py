@@ -22,11 +22,12 @@ def _slug(text):
 
 
 # --------------------------------------------------------------- journey template
-def plan_events(origin, destination, via, transfer, category_slug='', special_handling=()):
-    """The milestones this shipment needs. Not every shipment gets every milestone:
+def plan_events(origin, destination, via, category_slug='', special_handling=()):
+    """The milestones this shipment needs, kept short so an administrator is not clicking all day.
     - collection only when pickup was requested
     - inspection only for cargo that needs it
-    - intermediate stops only when the route has them, transfers only at transfer stops."""
+    - one step for each stop on the way ("Passed through X"), none if the route is direct
+    The steps between arriving at a terminal and leaving it (loading started, unloading, transfers) are not tracked."""
     o, d = f'{origin} terminal', f'{destination} terminal'
     pre = []
     if any('pickup' in h.lower() for h in special_handling):
@@ -34,46 +35,29 @@ def plan_events(origin, destination, via, transfer, category_slug='', special_ha
     pre.append(('received_origin', 'Cargo received at origin terminal', 'booked', o))
     if category_slug in INSPECTION_SLUGS:
         pre.append(('inspection', 'Cargo inspection completed', 'booked', o))
-    pre += [('loading_started', 'Loading started', 'booked', o),
-            ('loading_completed', 'Loading completed', 'booked', o),
+    pre += [('loaded', 'Cargo loaded', 'booked', o),
             ('dispatch_clearance', 'Dispatch clearance completed', 'booked', o)]
 
-    # (code, title, phase, location, nominal hours after dispatch)
-    travel, t = [], 0.5
-    travel.append(('departed_origin', 'Departed from origin terminal', 'in_transit', o, t))
-    stops = list(via)
-    # leave a few hours at the end for unloading and final delivery; the rest is split into legs
-    leg = 4.0
-    for s in stops:
-        slug, loc = _slug(s), f'{s} terminal'
-        t += leg
-        travel.append((f'arrived_{slug}', f'Arrived at {s} terminal', 'in_transit', loc, t))
-        if s in transfer:
-            travel.append((f'transfer_{slug}', f'Unloading and transfer in progress at {s}', 'in_transit', loc, t + 0.5))
-            travel.append((f'transfer_done_{slug}', f'Transshipment completed at {s}', 'in_transit', loc, t + 3))
-            t += 3.5
-        else:
-            t += 1
-        travel.append((f'departed_{slug}', f'Departed from {s} terminal', 'in_transit', loc, t))
-    t += leg
+    # (code, title, phase, location, nominal hours after dispatch); they are scaled so 'Delivered' lands on the planned time
+    travel, t = [], 0.0
+    for s in via:
+        t += 4.0
+        travel.append((f'passed_{_slug(s)}', f'Passed through {s} terminal', 'in_transit', f'{s} terminal', t))
+    t += 4.0
     travel += [('arrived_destination', 'Arrived at destination terminal', 'in_transit', d, t),
-               ('unloading_started', 'Unloading started', 'in_transit', d, t + 0.5),
-               ('unloading_completed', 'Unloading completed', 'in_transit', d, t + 2.5),
-               ('final_delivery', 'Customer collection or final delivery in progress', 'in_transit', d, t + 3),
-               ('delivered', 'Delivered', 'delivered', destination, t + 4)]
+               ('delivered', 'Delivered', 'delivered', destination, t + 1.5)]
     return pre, travel
 
 
 @transaction.atomic
-def build_tracking(shipment, *, via=(), transfer=(), transit_hours=None, category_slug='',
+def build_tracking(shipment, *, via=(), transit_hours=None, category_slug='',
                    special_handling=(), dispatch_at=None, approved_at=None, service_name='', admin=None,
                    booking_ref=''):
     """Create the milestone timeline for a new shipment. Returns the milestones."""
     now = approved_at or timezone.now()
     T = max(float(transit_hours or shipment.planned_transit_hours), 8.0)
     dispatch_at = dispatch_at or now + timedelta(hours=max(2, T * 0.1))
-    pre, travel = plan_events(shipment.origin, shipment.destination, list(via), list(transfer),
-                              category_slug, list(special_handling))
+    pre, travel = plan_events(shipment.origin, shipment.destination, list(via), category_slug, list(special_handling))
 
     rows = [('booking_confirmed', 'Booking confirmed', 'booked', '', now),
             ('allocation_completed', 'Freight allocation completed', 'booked', '', now)]

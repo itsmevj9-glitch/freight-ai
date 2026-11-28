@@ -30,7 +30,7 @@ class AccessControlTests(APITestCase):
     def test_new_shipment_is_not_overdue_and_has_milestones(self):
         s = make_shipment(self.c1)
         self.assertTrue(s.shipment_id.startswith('FRT-'))
-        self.assertGreaterEqual(s.milestones.count(), 10)             # a detailed journey, not four steps
+        self.assertGreaterEqual(s.milestones.count(), 6)              # a real journey, not the old four steps
         self.assertEqual(s.milestones.filter(actual_at__isnull=False).count(), 2)   # booking confirmed + allocated
         self.assertFalse(s.is_overdue)
 

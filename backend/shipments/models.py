@@ -197,8 +197,6 @@ class RouteOption(models.Model):
     origin = models.CharField(max_length=100)
     destination = models.CharField(max_length=100)
     via = models.CharField(max_length=255, blank=True, help_text='Intermediate stops, comma separated')
-    transfer_stops = models.CharField(max_length=255, blank=True,
-                                      help_text='Stops (from the list above) where cargo is unloaded or transferred')
     distance_km = models.FloatField(default=0)
     transit_hours = models.PositiveIntegerField()
     avg_delay_hours = models.FloatField(default=0, help_text='Historical average delay (sample data)')
@@ -223,10 +221,6 @@ class RouteOption(models.Model):
     @property
     def via_list(self):
         return [v.strip() for v in self.via.split(',') if v.strip()]
-
-    @property
-    def transfer_list(self):
-        return [v.strip() for v in self.transfer_stops.split(',') if v.strip()]
 
     def __str__(self):
         return self.name

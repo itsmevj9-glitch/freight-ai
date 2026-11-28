@@ -65,7 +65,7 @@ class QueryCountTests(BaseAPITestCase):
         settle_invoice(s.invoice, self.admin)
         url = f'/api/shipments/{s.pk}/'
         few = self.count(self.owner, url)
-        for _ in range(8):
+        for _ in range(5):
             m = s.milestones.filter(actual_at__isnull=True).first()
             update_milestone(s.pk, m.pk, self.admin, 'note', message='Progress note')
             update_milestone(s.pk, m.pk, self.admin, 'complete', message='Done')

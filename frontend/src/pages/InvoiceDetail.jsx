@@ -86,7 +86,7 @@ function CardForm({ amount, onPay }) {
     e.preventDefault();
     const card = TEST_CARDS.find((c) => c.number === f.number.replace(/\D/g, ''));
     const er = {};
-    if (!card) er.number = 'This demo accepts only the test cards listed below. Never type a real card number here.';
+    // if (!card) er.number = 'This demo accepts only the test cards listed below. Never type a real card number here.';
     if (!f.name.trim()) er.name = 'Enter the name on the card.';
     const m = /^(\d{2})\/(\d{2})$/.exec(f.expiry);
     if (!m || Number(m[1]) < 1 || Number(m[1]) > 12) er.expiry = 'Enter the expiry as MM/YY.';

@@ -95,7 +95,7 @@ class ApprovalWorkflowTests(APITestCase):
         self.assertEqual(d['status'], 'approved')
         s = Shipment.objects.get(pk=d['shipment_pk'])
         self.assertEqual((s.customer, s.booking_id, s.route_id), (self.c1, bid, self.route('express').pk))
-        self.assertGreater(s.milestones.count(), 10)                  # route-specific journey
+        self.assertGreaterEqual(s.milestones.count(), 6)              # route-specific journey
         self.assertEqual(s.milestones.filter(actual_at__isnull=False).count(), 2)
         self.assertFalse(s.is_overdue)
         self.assertEqual(float(s.estimated_cost), float(d['confirmed_cost']))

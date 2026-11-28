@@ -73,7 +73,7 @@ class FullJourneyTests(BaseAPITestCase):
         self.as_(cust)
         self.assertEqual(self.client.get(f"/api/bookings/{booking['id']}/").json()['status'], 'approved')
         ship = self.client.get(f'/api/shipments/{sid}/').json()
-        self.assertGreater(len(ship['milestones']), 10)
+        self.assertGreaterEqual(len(ship['milestones']), 8)
         self.assertEqual([m['state'] for m in ship['milestones'][:3]], ['completed', 'completed', 'upcoming'])
         self.assertTrue(ship['eta']['scheduled'])
 
