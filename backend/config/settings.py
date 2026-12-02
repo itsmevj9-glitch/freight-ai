@@ -24,8 +24,9 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 # See https://docs.djangoproject.com/en/6.1/howto/deployment/checklist/
 
 # SECURITY WARNING: keep the secret key used in production secret!
-SECRET_KEY = "django-insecure-jo0(qqm^&&pn5iqu3ui4a0kem$gkus*_&op9)p)uq^%ls*suy="
-
+# *******
+# SECRET_KEY = "django-insecure-jo0(qqm^&&pn5iqu3ui4a0kem$gkus*_&op9)p)uq^%ls*suy="
+# *******
 # SECURITY WARNING: don't run with debug turned on in production!
 DEBUG = True
 
@@ -86,7 +87,7 @@ DATABASES = {
         'ENGINE': 'django.db.backends.mysql',
         'NAME': 'freight_db',
         'USER': 'root',
-        'PASSWORD': 'Vijay010',
+        # 'PASSWORD': 'Vijay010',
         'HOST': 'localhost',
         'PORT': '3306',
     }
@@ -148,3 +149,5 @@ REST_FRAMEWORK = {
         'rest_framework_simplejwt.authentication.JWTAuthentication',
     ),
 }
+
+# SECRET_KEY = "django-insecure-jo0(qqm^&&pn5iqu3ui4a0kem$gkus*_&op9)p)uq^%ls*suy="

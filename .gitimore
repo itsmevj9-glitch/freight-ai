@@ -1,18 +1,18 @@
 # Python
 __pycache__/
-*.pyc
+*.py[cod]
+*.log
 venv/
-.venv/
 env/
 
 # Django
 *.sqlite3
 staticfiles/
-media/
 
-# Secrets
+# Environment variables
 .env
 .env.*
+!.env.example
 
 # React
 node_modules/
